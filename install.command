@@ -15,7 +15,7 @@ sw_vers
 swiftc --version
 echo "SDK $(xcrun --sdk macosx --show-sdk-version)"
 
-TARGET="$(uname -m)-apple-macos14.0"
+TARGET="$(uname -m)-apple-macos26.0"
 echo "== Test"
 swiftc -swift-version 5 -target "$TARGET" Sources/WorkLog.swift Tests/main.swift -o build/tests
 build/tests

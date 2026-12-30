@@ -29,11 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func styleWindow(_ window: NSWindow) {
         window.backgroundColor = .hex(0x1E1E1E)
         window.isOpaque = true
-        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        window.styleMask.insert(.fullSizeContentView)
-        window.isMovableByWindowBackground = true
     }
 
     // Closing the window leaves the stopwatch running, as in Clock.
@@ -64,7 +61,7 @@ struct SplitsApp: App {
                 .frame(minWidth: 780, minHeight: 560)
         }
         .defaultSize(width: 1024, height: 768)
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
         #else
         WindowGroup {
             MobileRootView()
