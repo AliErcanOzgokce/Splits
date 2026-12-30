@@ -103,7 +103,12 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
 
     private func recordAndPush(at now: Date) {
         let monotonic = max(now, syncMeta.actionTimestamp.addingTimeInterval(0.001))
-        syncMeta = SyncMeta(deviceID: syncMeta.deviceID, actionTimestamp: monotonic, destructiveDayKey: nil)
+        syncMeta = SyncMeta(
+            deviceID: syncMeta.deviceID,
+            sequence: syncMeta.sequence + 1,
+            actionTimestamp: monotonic,
+            destructiveDayKey: nil
+        )
         persistLocal()
         pushEnvelope(at: now)
     }

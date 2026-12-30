@@ -46,6 +46,8 @@ struct RunningState: Codable, Equatable {
 /// Metadata tracking the latest user action for conflict-free multi-device sync (Mac + iPhone + Watch).
 struct SyncMeta: Codable, Equatable {
     var deviceID: String
+    /// Lamport logical clock incremented on every explicit user action — immune to device clock skew!
+    var sequence: Int = 0
     var actionTimestamp: Date
     /// Set only when the latest action was a deletion/reset/trim on a specific day so deletions propagate cleanly.
     var destructiveDayKey: String?
@@ -383,9 +385,18 @@ struct WorkLog {
             )
         }
 
-        let remoteIsNewer = (remote.meta.actionTimestamp > localMeta.actionTimestamp) ||
-            (remote.meta.actionTimestamp == localMeta.actionTimestamp && remote.meta.deviceID > localMeta.deviceID)
-        let winningMeta = remoteIsNewer ? remote.meta : localMeta
+        let remoteAdjustedAction = remote.meta.actionTimestamp.addingTimeInterval(skew)
+        let remoteIsNewer: Bool = {
+            if remote.meta.sequence != localMeta.sequence {
+                return remote.meta.sequence > localMeta.sequence
+            }
+            if abs(remoteAdjustedAction.timeIntervalSince(localMeta.actionTimestamp)) > 0.001 {
+                return remoteAdjustedAction > localMeta.actionTimestamp
+            }
+            return remote.meta.deviceID > localMeta.deviceID
+        }()
+        var winningMeta = remoteIsNewer ? remote.meta : localMeta
+        winningMeta.sequence = max(localMeta.sequence, remote.meta.sequence)
         let winningRunning = remoteIsNewer ? adjustedRemoteRunning : local.runningState
 
         var mergedDays: [String: [Lap]] = [:]
@@ -419,8 +430,8 @@ struct WorkLog {
                 if !candidate.spans.isEmpty {
                     let overlaps = candidate.spans.contains { cSpan in
                         winnerSpans.contains { wSpan in
-                            cSpan.start < wSpan.end.addingTimeInterval(-1) &&
-                            cSpan.end > wSpan.start.addingTimeInterval(1)
+                            cSpan.start < wSpan.end.addingTimeInterval(-0.05) &&
+                            cSpan.end > wSpan.start.addingTimeInterval(0.05)
                         }
                     }
                     if !overlaps {

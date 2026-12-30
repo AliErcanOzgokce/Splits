@@ -22,7 +22,6 @@ private enum WidgetTheme {
     static let startFg = Color(red: 0.224, green: 0.827, blue: 0.325)     // #39D353
     static let stopBg = Color(red: 0.255, green: 0.090, blue: 0.100)      // #411719
     static let stopFg = Color(red: 1.000, green: 0.380, blue: 0.350)      // #FF6159
-    static let amber = Color(red: 1.000, green: 0.720, blue: 0.250)
     static let caption = Color(red: 0.52, green: 0.52, blue: 0.54)
     static let levels: [Color] = [
         Color(red: 0.165, green: 0.165, blue: 0.165), // 0: #2A2A2A
@@ -43,115 +42,141 @@ private enum WidgetTheme {
     }
 }
 
-// MARK: - Lock Screen, Dynamic Island & watchOS 11 Smart Stack Live Activity
+// MARK: - Live Activity (matches the native Clock stopwatch Live Activity)
+
+private enum ClockLA {
+    static let orange = Color(red: 1.0, green: 0.584, blue: 0.0)        // #FF9500
+    static let orangeFill = Color(red: 1.0, green: 0.584, blue: 0.0).opacity(0.30)
+    static let grayFill = Color.white.opacity(0.18)
+}
+
+/// Pause while running, play while paused. Orange, like Clock.
+private struct LAPrimaryButton: View {
+    let isRunning: Bool
+    let size: CGFloat
+
+    var body: some View {
+        if isRunning {
+            Button(intent: StopSplitsIntent()) { icon("pause.fill") }
+                .buttonStyle(.plain)
+        } else {
+            Button(intent: StartSplitsIntent()) { icon("play.fill") }
+                .buttonStyle(.plain)
+        }
+    }
+
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: size * 0.36, weight: .semibold))
+            .foregroundStyle(ClockLA.orange)
+            .frame(width: size, height: size)
+            .background(ClockLA.orangeFill, in: Circle())
+    }
+}
+
+/// Lap while running (or while a paused lap can still be banked), otherwise close.
+private struct LASecondaryButton: View {
+    let state: SplitsActivityAttributes.ContentState
+    let size: CGFloat
+
+    var body: some View {
+        if state.isRunning || state.canLapWhenPaused {
+            Button(intent: LapSplitsIntent()) { icon("flag.fill") }
+                .buttonStyle(.plain)
+        } else {
+            Button(intent: DismissSplitsLiveActivityIntent()) { icon("xmark") }
+                .buttonStyle(.plain)
+        }
+    }
+
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: size * 0.34, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(ClockLA.grayFill, in: Circle())
+    }
+}
+
+/// The big orange digits. Ticks natively while running, frozen while paused.
+private struct LATimerText: View {
+    let state: SplitsActivityAttributes.ContentState
+    let size: CGFloat
+    var weight: Font.Weight = .regular
+    var alignment: TextAlignment = .trailing
+
+    var body: some View {
+        Group {
+            if state.isRunning {
+                Text(timerInterval: state.totalStart...state.timerEnd, countsDown: false)
+            } else {
+                Text(WidgetTheme.shortClock(state.pausedTotalSeconds))
+            }
+        }
+        .font(.system(size: size, weight: weight))
+        .monospacedDigit()
+        .foregroundStyle(ClockLA.orange)
+        .multilineTextAlignment(alignment)
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+    }
+}
+
+private struct LALabel: View {
+    let state: SplitsActivityAttributes.ContentState
+    let size: CGFloat
+
+    var body: some View {
+        Text(state.isRunning ? "Lap \(state.lapNumber)" : "Paused")
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(ClockLA.orange)
+            .lineLimit(1)
+    }
+}
 
 struct SplitsLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SplitsActivityAttributes.self) { context in
             SplitsLiveActivityAdaptiveView(state: context.state)
-                .activityBackgroundTint(WidgetTheme.bg)
+                .activityBackgroundTint(Color.black.opacity(0.55))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let s = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(s.isRunning ? WidgetTheme.startFg : WidgetTheme.amber)
-                            .frame(width: 7, height: 7)
-                        Text(s.isRunning ? "Lap \(s.lapNumber)" : "Paused · L\(s.lapNumber)")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
+                    HStack(spacing: 10) {
+                        LAPrimaryButton(isRunning: s.isRunning, size: 46)
+                        LASecondaryButton(state: s, size: 46)
                     }
                     .padding(.leading, 4)
+                    .frame(maxHeight: .infinity)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    HStack(spacing: 8) {
-                        if s.weekStreak > 0 {
-                            HStack(spacing: 2.5) {
-                                Image(systemName: "flame.fill")
-                                Text("\(s.weekStreak)w")
-                            }
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(WidgetTheme.startFg)
-                        }
-                        if !s.isRunning {
-                            Button(intent: DismissSplitsLiveActivityIntent()) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 16))
-                                    .foregroundStyle(WidgetTheme.caption)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                    VStack(alignment: .trailing, spacing: 0) {
+                        LALabel(state: s, size: 13)
+                        LATimerText(state: s, size: 38)
                     }
                     .padding(.trailing, 4)
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    VStack(spacing: 2) {
-                        if s.isRunning {
-                            Text(timerInterval: s.totalStart...s.timerEnd, countsDown: false)
-                                .font(.system(size: 34, weight: .thin))
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                            HStack(spacing: 4) {
-                                Text("Split")
-                                    .foregroundStyle(WidgetTheme.caption)
-                                Text(timerInterval: s.lapStart...s.timerEnd, countsDown: false)
-                                    .foregroundStyle(WidgetTheme.startFg)
-                            }
-                            .font(.system(size: 12, weight: .medium))
-                            .monospacedDigit()
-                        } else {
-                            Text(WidgetTheme.shortClock(s.pausedTotalSeconds))
-                                .font(.system(size: 34, weight: .thin))
-                                .monospacedDigit()
-                                .foregroundStyle(.white.opacity(0.9))
-                            Text("Split \(WidgetTheme.shortClock(s.pausedLapSeconds))")
-                                .font(.system(size: 12, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(WidgetTheme.caption)
-                        }
-                    }
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    LiveActivityButtonsRow(state: s, height: 34, fontSize: 14)
-                        .padding(.top, 4)
+                    .frame(maxHeight: .infinity)
                 }
             } compactLeading: {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(s.isRunning ? WidgetTheme.startFg : WidgetTheme.amber)
-                        .frame(width: 6, height: 6)
-                    Text("L\(s.lapNumber)")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+                Image(systemName: "stopwatch.fill")
+                    .foregroundStyle(ClockLA.orange)
             } compactTrailing: {
-                if s.isRunning {
-                    Text(timerInterval: s.totalStart...s.timerEnd, countsDown: false)
-                        .font(.system(size: 13, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(WidgetTheme.startFg)
-                        .frame(width: 54)
-                } else {
-                    Text(WidgetTheme.shortClock(s.pausedTotalSeconds))
-                        .font(.system(size: 13, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(WidgetTheme.amber)
-                }
+                LATimerText(state: s, size: 15, weight: .semibold)
+                    .frame(maxWidth: 62)
             } minimal: {
-                Circle()
-                    .fill(s.isRunning ? WidgetTheme.startFg : WidgetTheme.amber)
-                    .frame(width: 8, height: 8)
+                Image(systemName: "stopwatch.fill")
+                    .foregroundStyle(ClockLA.orange)
             }
             .widgetURL(URL(string: "splits://stopwatch"))
-            .keylineTint(s.isRunning ? WidgetTheme.startFg : WidgetTheme.amber)
+            .keylineTint(ClockLA.orange)
         }
         .supplementalActivityFamilies([.small])
     }
 }
 
-/// Switches automatically between dedicated Apple Watch Smart Stack UI (`.small`) and iPhone Lock Screen UI (`.medium`).
+/// Lock Screen (`.medium`) vs. Apple Watch Smart Stack (`.small`).
 private struct SplitsLiveActivityAdaptiveView: View {
     @Environment(\.activityFamily) private var activityFamily
     let state: SplitsActivityAttributes.ContentState
@@ -159,239 +184,42 @@ private struct SplitsLiveActivityAdaptiveView: View {
     var body: some View {
         switch activityFamily {
         case .small:
-            WatchSmartStackLiveView(state: state)
-        default:
-            LockScreenLiveBannerView(state: state)
-        }
-    }
-}
-
-/// Dedicated Apple Watch Smart Stack Stopwatch UI (Clock-grade controls right on the wrist!).
-private struct WatchSmartStackLiveView: View {
-    let state: SplitsActivityAttributes.ContentState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // Top bar: status + 7-day mini GitHub week + streak / close
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(state.isRunning ? WidgetTheme.startFg : WidgetTheme.amber)
-                    .frame(width: 6, height: 6)
-                Text(state.isRunning ? "L\(state.lapNumber)" : "Paused")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-
-                HStack(spacing: 2) {
-                    ForEach(0..<min(7, state.weekLevels.count), id: \.self) { idx in
-                        let lv = max(0, min(4, state.weekLevels[idx]))
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(WidgetTheme.levels[lv])
-                            .frame(width: 6, height: 6)
-                    }
+            // Apple Watch Smart Stack
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Image(systemName: "stopwatch.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(ClockLA.orange)
+                    LALabel(state: state, size: 12)
+                    Spacer(minLength: 0)
                 }
-                .padding(.leading, 2)
-
-                Spacer(minLength: 2)
-
-                if !state.isRunning {
-                    Button(intent: DismissSplitsLiveActivityIntent()) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 14))
-                            .foregroundStyle(WidgetTheme.caption)
-                    }
-                    .buttonStyle(.plain)
-                } else if state.weekStreak > 0 {
-                    HStack(spacing: 1.5) {
-                        Image(systemName: "flame.fill")
-                        Text("\(state.weekStreak)w")
-                    }
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(WidgetTheme.startFg)
-                }
-            }
-
-            // Center: Apple Watch Clock-style Total + Active Lap Split
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if state.isRunning {
-                    Text(timerInterval: state.totalStart...state.timerEnd, countsDown: false)
-                        .font(.system(size: 26, weight: .light))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                } else {
-                    Text(WidgetTheme.shortClock(state.pausedTotalSeconds))
-                        .font(.system(size: 26, weight: .light))
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                }
-
-                Spacer(minLength: 2)
-
-                // Active lap split right beside total
-                VStack(alignment: .trailing, spacing: 1) {
-                    if state.isRunning {
-                        Text(timerInterval: state.lapStart...state.timerEnd, countsDown: false)
-                            .font(.system(size: 12, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(WidgetTheme.startFg)
-                    } else {
-                        Text(WidgetTheme.shortClock(state.pausedLapSeconds))
-                            .font(.system(size: 12, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(WidgetTheme.caption)
-                    }
-                    if let prev = state.recentLaps.first {
-                        Text("L\(prev.number) \(WidgetTheme.shortClock(prev.seconds))")
-                            .font(.system(size: 9.5))
-                            .monospacedDigit()
-                            .foregroundStyle(WidgetTheme.caption)
-                    }
-                }
-            }
-
-            // Bottom: Tactile Wrist Lap & Stop/Start capsules
-            LiveActivityButtonsRow(state: state, height: 28, fontSize: 12.5)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-    }
-}
-
-/// Rich iPhone Lock Screen Stopwatch Banner (Total + Live Split + Recent Laps + Week Squares + Controls).
-private struct LockScreenLiveBannerView: View {
-    let state: SplitsActivityAttributes.ContentState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Header row: status + 7-day GitHub squares + streak + dismiss
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(state.isRunning ? WidgetTheme.startFg : WidgetTheme.amber)
-                        .frame(width: 7, height: 7)
-                    Text(state.isRunning ? "Lap \(state.lapNumber)" : "Paused · Lap \(state.lapNumber)")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-
-                HStack(spacing: 2.5) {
-                    ForEach(0..<min(7, state.weekLevels.count), id: \.self) { idx in
-                        let lv = max(0, min(4, state.weekLevels[idx]))
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(WidgetTheme.levels[lv])
-                            .frame(width: 8, height: 8)
-                    }
-                }
-                .padding(.leading, 4)
-
-                Spacer()
-
-                if state.weekStreak > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "flame.fill")
-                        Text("\(state.weekStreak)w")
-                    }
-                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(WidgetTheme.startFg)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(WidgetTheme.levels[1], in: Capsule())
-                }
-
-                if !state.isRunning {
-                    Button(intent: DismissSplitsLiveActivityIntent()) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 17))
-                            .foregroundStyle(WidgetTheme.caption)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            // Main row: Big Clock digits + active split on left, Lap & Stop/Start buttons on right
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    if state.isRunning {
-                        Text(timerInterval: state.totalStart...state.timerEnd, countsDown: false)
-                            .font(.system(size: 36, weight: .thin))
-                            .monospacedDigit()
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-
-                        HStack(spacing: 5) {
-                            Text("Split")
-                                .foregroundStyle(WidgetTheme.caption)
-                            Text(timerInterval: state.lapStart...state.timerEnd, countsDown: false)
-                                .foregroundStyle(WidgetTheme.startFg)
-                        }
-                        .font(.system(size: 12.5, weight: .medium))
-                        .monospacedDigit()
-                    } else {
-                        Text(WidgetTheme.shortClock(state.pausedTotalSeconds))
-                            .font(.system(size: 36, weight: .thin))
-                            .monospacedDigit()
-                            .foregroundStyle(.white.opacity(0.92))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-
-                        Text(state.canLapWhenPaused
-                             ? "Split \(WidgetTheme.shortClock(state.pausedLapSeconds)) · tap Lap to bank"
-                             : "Lap banked · ready for Lap \(state.lapNumber)")
-                            .font(.system(size: 12, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(WidgetTheme.caption)
-                    }
-                }
-
-                Spacer(minLength: 4)
-
+                LATimerText(state: state, size: 30, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 8) {
-                    LapIntentCapsule(enabled: state.isRunning || state.canLapWhenPaused, height: 38, fontSize: 14, fixedWidth: 66)
-                    StartStopIntentCapsule(isRunning: state.isRunning, height: 38, fontSize: 14, fixedWidth: 72)
+                    LAPrimaryButton(isRunning: state.isRunning, size: 34)
+                    LASecondaryButton(state: state, size: 34)
+                    Spacer(minLength: 0)
                 }
             }
-
-            // Footer: Previous lap splits strip (like Apple Clock) when available
-            if !state.recentLaps.isEmpty {
-                VStack(spacing: 6) {
-                    WidgetTheme.cardBorder.frame(height: 1)
-                    HStack(spacing: 14) {
-                        ForEach(state.recentLaps, id: \.number) { item in
-                            HStack(spacing: 5) {
-                                Text("Lap \(item.number)")
-                                    .foregroundStyle(WidgetTheme.caption)
-                                Text(WidgetTheme.shortClock(item.seconds))
-                                    .foregroundStyle(.white.opacity(0.88))
-                            }
-                            .font(.system(size: 11.5, weight: .medium))
-                            .monospacedDigit()
-                        }
-                        Spacer()
-                    }
+            .padding(10)
+        default:
+            // iPhone Lock Screen: two round buttons on the left, big orange time on the right.
+            HStack(spacing: 12) {
+                LAPrimaryButton(isRunning: state.isRunning, size: 52)
+                LASecondaryButton(state: state, size: 52)
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 0) {
+                    LALabel(state: state, size: 15)
+                    LATimerText(state: state, size: 46)
                 }
             }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-    }
-}
-
-private struct LiveActivityButtonsRow: View {
-    let state: SplitsActivityAttributes.ContentState
-    let height: CGFloat
-    let fontSize: CGFloat
-
-    var body: some View {
-        HStack(spacing: 8) {
-            LapIntentCapsule(enabled: state.isRunning || state.canLapWhenPaused, height: height, fontSize: fontSize, fixedWidth: nil)
-            StartStopIntentCapsule(isRunning: state.isRunning, height: height, fontSize: fontSize, fixedWidth: nil)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
         }
     }
 }
+
+// MARK: - Interactive capsule buttons (Home Screen widgets)
 
 private struct LapIntentCapsule: View {
     let enabled: Bool

@@ -234,6 +234,9 @@ final class Store: ObservableObject {
 
     func handleForeground() {
         reloadFromDiskIfChanged()
+        #if !WIDGET_EXTENSION
+        PeerSyncEngine.shared.restart()
+        #endif
         let now = Date()
         if log.isRunning {
             log.fold(at: now)
@@ -327,9 +330,7 @@ final class Store: ObservableObject {
         case .bonjour:
             onBroadcastToWatch?(relayed)
         case .watch:
-            #if !WIDGET_EXTENSION
             PeerSyncEngine.shared.broadcast(relayed)
-            #endif
         }
 
         #if os(macOS) && !WIDGET_EXTENSION
@@ -342,10 +343,10 @@ final class Store: ObservableObject {
     }
 
     private func recordLocalAction(at now: Date, destructiveDayKey: String?) {
-        // Ensure strictly monotonic timestamp even if local clock is slightly behind a peer's last timestamp.
         let monotonic = max(now, syncMeta.actionTimestamp.addingTimeInterval(0.001))
         syncMeta = SyncMeta(
             deviceID: syncMeta.deviceID,
+            sequence: syncMeta.sequence + 1,
             actionTimestamp: monotonic,
             destructiveDayKey: destructiveDayKey
         )
@@ -353,9 +354,7 @@ final class Store: ObservableObject {
 
     private func broadcastEverywhere(at now: Date) {
         let envelope = makeEnvelope(at: now)
-        #if !WIDGET_EXTENSION
         PeerSyncEngine.shared.broadcast(envelope)
-        #endif
         onBroadcastToWatch?(envelope)
     }
 

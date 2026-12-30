@@ -8,7 +8,12 @@ struct StopwatchView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            #if os(iOS)
+            #if os(macOS)
+            modeTabs
+                .frame(width: 196)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+            #else
             modeTabs
                 .frame(width: 220)
                 .padding(.top, 12)
@@ -19,7 +24,7 @@ struct StopwatchView: View {
                 stopwatchContent
             } else {
                 ActivityGraph()
-                    .padding(.top, isIOS ? 18 : 28)
+                    .padding(.top, isIOS ? 18 : 22)
                     .padding(.bottom, isIOS ? 18 : 24)
                 HistoryList()
             }
@@ -27,10 +32,7 @@ struct StopwatchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.background.ignoresSafeArea())
         #if os(macOS)
-        .toolbar {
-            ToolbarItem(placement: .principal) { modeTabs }
-        }
-        .toolbarBackground(.hidden, for: .windowToolbar)
+        .ignoresSafeArea(.container, edges: .top)
         .alert("Count the time you were away?", isPresented: asksAboutAway, presenting: store.question) { _ in
             Button("Count") { store.answer(count: true) }
             Button("Remove") { store.answer(count: false) }

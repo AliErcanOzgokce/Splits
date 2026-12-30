@@ -1,54 +1,232 @@
-#if !WIDGET_EXTENSION
 import Foundation
 import Network
-#if os(macOS) && canImport(AppIntents)
+#if os(macOS) && canImport(AppIntents) && !WIDGET_EXTENSION
 import AppIntents
 #endif
 
 /// Zero-configuration Apple Continuity-style LAN sync (`_splits._tcp` over Bonjour).
-/// Automatically discovers sibling Mac and iPhone instances on the same Wi-Fi or Personal Hotspot
-/// and keeps active stopwatch time, laps, and GitHub history in lockstep without accounts or servers.
-final class PeerSyncEngine {
+/// Uses fresh one-shot delivery alongside persistent listener sockets so suspended/locked iOS sockets
+/// never go half-open or swallow Start / Stop / Lap events.
+final class PeerSyncEngine: @unchecked Sendable {
     static let shared = PeerSyncEngine()
     private static let serviceType = "_splits._tcp"
 
-    private let queue = DispatchQueue(label: "com.aliercan.splits.peersync", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.aliercan.splits.peersync", qos: .userInteractive)
     private var listener: NWListener?
     private var browser: NWBrowser?
     private var connections: [String: NWConnection] = [:]
-    private var activePeerEndpoints: Set<String> = []
+    private var discoveredEndpoints: [String: NWEndpoint] = [:]
     private var deviceID: String = ""
     private var started = false
+    private var pulseTimer: DispatchSourceTimer?
 
     var onEnvelopeReceived: ((SyncEnvelope, @escaping (SyncEnvelope) -> Void) -> Void)?
     var currentEnvelopeProvider: (() -> SyncEnvelope?)?
 
     private init() {}
 
-    func start(deviceID: String) {
+    func start(deviceID: String, advertise: Bool = true) {
         queue.async {
+            self.deviceID = deviceID
             guard !self.started else { return }
             self.started = true
-            self.deviceID = deviceID
+            if advertise {
+                self.startListener()
+            }
+            self.startBrowser()
+            if advertise {
+                self.startPulseTimer()
+            }
+        }
+    }
+
+    /// Tears down suspended sockets when iOS returns from Lock Screen / background and reconnects immediately.
+    func restart() {
+        queue.async {
+            guard self.started, !self.deviceID.isEmpty else { return }
+            for (_, c) in self.connections { c.cancel() }
+            self.connections.removeAll()
+            self.browser?.cancel()
+            self.browser = nil
+            self.listener?.cancel()
+            self.listener = nil
             self.startListener()
             self.startBrowser()
         }
     }
 
+    /// Immediately pushes `envelope` over active connections AND fresh one-shot sockets to all discovered peers.
     func broadcast(_ envelope: SyncEnvelope) {
         guard let payload = try? WorkLog.encodeEnvelope(envelope) else { return }
         let frame = Self.frame(for: payload)
         queue.async {
             for (_, conn) in self.connections where conn.state == .ready {
-                conn.send(content: frame, completion: .contentProcessed { _ in })
+                conn.send(content: frame, completion: .contentProcessed { [weak self] err in
+                    if err != nil {
+                        conn.cancel()
+                        self?.pruneCancelled()
+                    }
+                })
+            }
+            // Also fire fresh one-shot delivery to every discovered endpoint to defeat half-open zombie TCP sockets!
+            for (_, endpoint) in self.discoveredEndpoints {
+                self.sendOneShot(frame: frame, to: endpoint, completion: nil)
             }
         }
+    }
+
+    /// Used by background LiveActivityIntents (Watch / Lock Screen / Widget taps) so iOS waits until
+    /// Bonjour discovers peers and flushes the Start/Stop/Lap packet before suspending the process.
+    func flushBroadcastAsync(_ envelope: SyncEnvelope) async {
+        guard let payload = try? WorkLog.encodeEnvelope(envelope) else { return }
+        let frame = Self.frame(for: payload)
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async {
+                if !self.started {
+                    self.started = true
+                    if self.deviceID.isEmpty { self.deviceID = "intent-\(UUID().uuidString.prefix(6))" }
+                    self.startBrowser()
+                }
+
+                let finishLock = NSLock()
+                var finished = false
+                let finishOnce = {
+                    finishLock.lock()
+                    defer { finishLock.unlock() }
+                    guard !finished else { return }
+                    finished = true
+                    continuation.resume()
+                }
+
+                let dispatchNow = {
+                    let endpoints = Array(self.discoveredEndpoints.values)
+                    for (_, conn) in self.connections where conn.state == .ready {
+                        conn.send(content: frame, completion: .contentProcessed { _ in })
+                    }
+                    guard !endpoints.isEmpty else {
+                        finishOnce()
+                        return
+                    }
+                    let group = DispatchGroup()
+                    for ep in endpoints {
+                        group.enter()
+                        self.sendOneShot(frame: frame, to: ep) {
+                            group.leave()
+                        }
+                    }
+                    group.notify(queue: self.queue) {
+                        finishOnce()
+                    }
+                }
+
+                if self.discoveredEndpoints.isEmpty {
+                    // Cold background wake: give mDNS 350ms to discover Mac/iPhone on LAN
+                    self.queue.asyncAfter(deadline: .now() + 0.35) {
+                        dispatchNow()
+                    }
+                } else {
+                    dispatchNow()
+                }
+
+                // Hard timeout so UI never hangs > 850ms if offline
+                self.queue.asyncAfter(deadline: .now() + 0.85) {
+                    finishOnce()
+                }
+            }
+        }
+    }
+
+    private func sendOneShot(frame: Data, to endpoint: NWEndpoint, completion: (() -> Void)?) {
+        let params = NWParameters.tcp
+        let conn = NWConnection(to: endpoint, using: params)
+        let doneLock = NSLock()
+        var done = false
+        let completeOnce = {
+            doneLock.lock()
+            defer { doneLock.unlock() }
+            guard !done else { return }
+            done = true
+            completion?()
+        }
+
+        conn.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                conn.send(content: frame, completion: .contentProcessed { _ in
+                    completeOnce()
+                    // Keep alive briefly to accept any merge reply before closing one-shot socket
+                    self?.receiveOneReplyThenClose(conn)
+                })
+            case .failed, .cancelled:
+                completeOnce()
+            default:
+                break
+            }
+        }
+        conn.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + 2.0) {
+            completeOnce()
+            conn.cancel()
+        }
+    }
+
+    private func receiveOneReplyThenClose(_ conn: NWConnection) {
+        conn.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] header, _, _, err in
+            guard let self = self, err == nil, let header = header, header.count == 4 else {
+                conn.cancel()
+                return
+            }
+            let length = header.withUnsafeBytes { Int(UInt32(bigEndian: $0.load(as: UInt32.self))) }
+            guard length > 0, length < 10_000_000 else {
+                conn.cancel()
+                return
+            }
+            conn.receive(minimumIncompleteLength: length, maximumLength: length) { [weak self] body, _, _, _ in
+                if let body = body, let envelope = WorkLog.decodeEnvelope(body) {
+                    DispatchQueue.main.async {
+                        self?.onEnvelopeReceived?(envelope) { _ in }
+                    }
+                }
+                conn.cancel()
+            }
+        }
+    }
+
+    private func startPulseTimer() {
+        pulseTimer?.cancel()
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 3.0, repeating: 3.0)
+        t.setEventHandler { [weak self] in
+            guard let self = self, !self.discoveredEndpoints.isEmpty else { return }
+            DispatchQueue.main.async {
+                guard let env = self.currentEnvelopeProvider?(),
+                      let payload = try? WorkLog.encodeEnvelope(env) else { return }
+                let frame = Self.frame(for: payload)
+                self.queue.async {
+                    for (name, ep) in self.discoveredEndpoints {
+                        let key = "out-\(name)"
+                        if let existing = self.connections[key], existing.state == .ready {
+                            existing.send(content: frame, completion: .contentProcessed { err in
+                                if err != nil {
+                                    existing.cancel()
+                                    self.connections.removeValue(forKey: key)
+                                }
+                            })
+                        } else {
+                            self.openPersistent(to: ep, key: key)
+                        }
+                    }
+                }
+            }
+        }
+        t.resume()
+        pulseTimer = t
     }
 
     private func startListener() {
         do {
             let params = NWParameters.tcp
-            params.includePeerToPeer = true
             let listener = try NWListener(using: params)
             listener.service = NWListener.Service(name: deviceID, type: Self.serviceType)
             listener.newConnectionHandler = { [weak self] conn in
@@ -64,28 +242,58 @@ final class PeerSyncEngine {
 
     private func startBrowser() {
         let params = NWParameters.tcp
-        params.includePeerToPeer = true
         let browser = NWBrowser(for: .bonjour(type: Self.serviceType, domain: nil), using: params)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
-            self?.connectToDiscovered(results)
+            self?.handleDiscovered(results)
         }
         browser.stateUpdateHandler = { _ in }
         browser.start(queue: queue)
         self.browser = browser
     }
 
-    private func connectToDiscovered(_ results: Set<NWBrowser.Result>) {
+    private func handleDiscovered(_ results: Set<NWBrowser.Result>) {
+        var currentNames: Set<String> = []
         for result in results {
             if case let .service(name, _, _, _) = result.endpoint {
-                guard name != deviceID else { continue }
-                // Deterministic tie-breaker prevents duplicate parallel sockets, while still reconnecting if absent.
-                let endpointKey = "out-\(name)"
-                guard connections[endpointKey] == nil else { continue }
-                let params = NWParameters.tcp
-                params.includePeerToPeer = true
-                let conn = NWConnection(to: result.endpoint, using: params)
-                activePeerEndpoints.insert(endpointKey)
-                register(connection: conn, key: endpointKey)
+                guard name != deviceID, !name.hasPrefix("intent-") else { continue }
+                currentNames.insert(name)
+                discoveredEndpoints[name] = result.endpoint
+                let key = "out-\(name)"
+                if let existing = connections[key] {
+                    if case .failed = existing.state {
+                        existing.cancel()
+                        connections.removeValue(forKey: key)
+                    } else if case .cancelled = existing.state {
+                        connections.removeValue(forKey: key)
+                    }
+                }
+                if connections[key] == nil {
+                    openPersistent(to: result.endpoint, key: key)
+                }
+            }
+        }
+        // Clean up endpoints that left the network
+        for oldName in Array(discoveredEndpoints.keys) where !currentNames.contains(oldName) {
+            discoveredEndpoints.removeValue(forKey: oldName)
+            if let oldConn = connections.removeValue(forKey: "out-\(oldName)") {
+                oldConn.cancel()
+            }
+        }
+    }
+
+    private func openPersistent(to endpoint: NWEndpoint, key: String) {
+        let params = NWParameters.tcp
+        let conn = NWConnection(to: endpoint, using: params)
+        register(connection: conn, key: key)
+    }
+
+    private func pruneCancelled() {
+        for (k, c) in connections {
+            switch c.state {
+            case .cancelled, .failed:
+                connections.removeValue(forKey: k)
+            default:
+                break
             }
         }
     }
@@ -100,7 +308,6 @@ final class PeerSyncEngine {
                 self.receiveNextFrame(on: connection, key: key)
             case .failed, .cancelled:
                 self.connections.removeValue(forKey: key)
-                self.activePeerEndpoints.remove(key)
             default:
                 break
             }
@@ -170,7 +377,7 @@ final class PeerSyncEngine {
     }
 }
 
-#if os(macOS)
+#if os(macOS) && !WIDGET_EXTENSION
 /// Bridges Splits on macOS with Apple's system-wide Focus Mode (which iCloud automatically shares
 /// across Mac, iPhone, and Apple Watch when "Share Across Devices" is enabled).
 enum MacFocusBridge {
@@ -212,7 +419,6 @@ enum MacFocusBridge {
 }
 
 #if canImport(AppIntents)
-/// Allows macOS System Settings > Focus > Work > Focus Filters to auto-start Splits on Mac too.
 struct SplitsMacFocusFilter: SetFocusFilterIntent {
     static var title: LocalizedStringResource = "Auto-Start Splits in Focus"
     static var description: IntentDescription? = IntentDescription("Automatically starts the Splits stopwatch on Mac when Work Focus turns on.")
@@ -235,6 +441,5 @@ struct SplitsMacFocusFilter: SetFocusFilterIntent {
         return .result()
     }
 }
-#endif
 #endif
 #endif

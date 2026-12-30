@@ -6,7 +6,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Clock is dark whatever the system theme is.
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(configureWindow(_:)),
+            name: NSWindow.didBecomeKeyNotification,
+            object: nil
+        )
     }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        for window in NSApplication.shared.windows {
+            styleWindow(window)
+        }
+    }
+
+    @objc private func configureWindow(_ notification: Notification) {
+        if let window = notification.object as? NSWindow {
+            styleWindow(window)
+        }
+    }
+
+    private func styleWindow(_ window: NSWindow) {
+        window.backgroundColor = .hex(0x1E1E1E)
+        window.isOpaque = true
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.styleMask.insert(.fullSizeContentView)
+        window.isMovableByWindowBackground = true
+    }
+
     // Closing the window leaves the stopwatch running, as in Clock.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) { Store.shared.stopForQuit() }
@@ -35,10 +64,10 @@ struct SplitsApp: App {
                 .frame(minWidth: 780, minHeight: 560)
         }
         .defaultSize(width: 1024, height: 768)
-        .windowToolbarStyle(.unified(showsTitle: false))
+        .windowStyle(.hiddenTitleBar)
         #else
         WindowGroup {
-            StopwatchView()
+            MobileRootView()
                 .environmentObject(Store.shared)
                 .preferredColorScheme(.dark)
                 .onChange(of: scenePhase) { _, phase in
@@ -97,7 +126,7 @@ enum Palette {
     #if os(macOS)
     static let background = Color.adaptive(light: .windowBackgroundColor, dark: .hex(0x1E1E1E))
     #else
-    static let background = Color.adaptiveHex(light: 0xF5F5F7, dark: 0x1E1E1E)
+    static let background = Color.adaptiveHex(light: 0xF5F5F7, dark: 0x000000)
     #endif
     static let button = Color.adaptiveHex(light: 0xE4E4E4, dark: 0x2F2F2F)
     static let buttonPressed = Color.adaptiveHex(light: 0xD2D2D2, dark: 0x464646)

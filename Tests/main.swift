@@ -206,4 +206,19 @@ let deleteMerge = WorkLog.merge(local: afterStop, localMeta: homeMacMeta, remote
 check(deleteMerge.log.visibleLaps(on: "2026-12-30", at: at(30, 14, 31)) == [1800],
       "sync: deleting a lap on Mac deletes it on iPhone without ghost resurrection")
 
+// 5. Lamport sequence guarantees Stop on iPhone stops Mac even if Mac's clock is ahead and session was 1 second
+var quickMac = WorkLog(timeZone: zone)
+quickMac.start(at: at(30, 18, 0, 10))
+quickMac.fold(at: at(30, 18, 0, 11))
+let quickMacMeta = SyncMeta(deviceID: "mac", sequence: 1, actionTimestamp: at(30, 18, 0, 10), destructiveDayKey: nil)
+
+var quickPhone = WorkLog(timeZone: zone)
+quickPhone.start(at: at(30, 18, 0, 5))
+quickPhone.stop(at: at(30, 18, 0, 6))
+let quickPhoneMeta = SyncMeta(deviceID: "iphone", sequence: 2, actionTimestamp: at(30, 18, 0, 6), destructiveDayKey: nil)
+let quickStopEnv = SyncEnvelope(meta: quickPhoneMeta, senderNow: at(30, 18, 0, 6), running: nil, days: quickPhone.days)
+let stopMerge = WorkLog.merge(local: quickMac, localMeta: quickMacMeta, remote: quickStopEnv, localNow: at(30, 18, 0, 11))
+check(!stopMerge.log.isRunning && stopMerge.meta.sequence == 2,
+      "sync: Stop on iPhone stops Mac immediately even across clock skew and 1s run")
+
 exit(failures == 0 ? 0 : 1)

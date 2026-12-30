@@ -2,15 +2,15 @@ name: Splits
 options:
   bundleIdPrefix: com.aliercan
   deploymentTarget:
-    iOS: "18.0"
+    iOS: "26.0"
     watchOS: "10.0"
     macOS: "14.0"
 
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.2"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "1.3"
+    CURRENT_PROJECT_VERSION: "4"
     GENERATE_INFOPLIST_FILE: NO
 
 targets:
@@ -42,6 +42,7 @@ targets:
     platform: iOS
     sources:
       - path: Sources/WorkLog.swift
+      - path: Sources/PeerSync.swift
       - path: Sources/Store.swift
       - path: Shared/SplitsActivityAttributes.swift
       - path: Shared/SplitsIntents.swift
