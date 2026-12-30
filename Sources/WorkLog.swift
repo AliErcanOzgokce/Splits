@@ -51,6 +51,21 @@ struct SyncMeta: Codable, Equatable {
     var actionTimestamp: Date
     /// Set only when the latest action was a deletion/reset/trim on a specific day so deletions propagate cleanly.
     var destructiveDayKey: String?
+
+    init(deviceID: String, sequence: Int = 0, actionTimestamp: Date, destructiveDayKey: String?) {
+        self.deviceID = deviceID
+        self.sequence = sequence
+        self.actionTimestamp = actionTimestamp
+        self.destructiveDayKey = destructiveDayKey
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deviceID = try c.decode(String.self, forKey: .deviceID)
+        sequence = try c.decodeIfPresent(Int.self, forKey: .sequence) ?? 0
+        actionTimestamp = try c.decode(Date.self, forKey: .actionTimestamp)
+        destructiveDayKey = try c.decodeIfPresent(String.self, forKey: .destructiveDayKey)
+    }
 }
 
 /// Wire payload exchanged over Bonjour (`_splits._tcp`) and `WatchConnectivity`.

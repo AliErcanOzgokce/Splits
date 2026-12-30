@@ -131,8 +131,8 @@ final class Store: ObservableObject {
         }
         PeerSyncEngine.shared.onEnvelopeReceived = { [weak self] envelope, reply in
             guard let self = self else { return }
-            let hadExtraLocal = self.applyRemoteEnvelope(envelope, source: .bonjour)
-            if hadExtraLocal {
+            let needsReply = self.applyRemoteEnvelope(envelope, source: .bonjour)
+            if needsReply {
                 reply(self.makeEnvelope(at: Date()))
             }
         }
@@ -307,12 +307,17 @@ final class Store: ObservableObject {
     }
 
     /// Applies an incoming snapshot from Mac, iPhone, or Apple Watch and relays across transports.
+    /// Returns `true` when the sender lacks our newer state or extra local history and should receive a reply.
     @discardableResult
     func applyRemoteEnvelope(_ envelope: SyncEnvelope, source: SyncSource) -> Bool {
         let now = Date()
         let wasRunning = log.isRunning
+        let localWasNewer = (syncMeta.sequence > envelope.meta.sequence) ||
+            (syncMeta.sequence == envelope.meta.sequence && syncMeta.actionTimestamp > envelope.meta.actionTimestamp.addingTimeInterval(0.05))
         let result = WorkLog.merge(local: log, localMeta: syncMeta, remote: envelope, localNow: now)
-        guard result.changed else { return result.localHadExtraHistory }
+        guard result.changed else {
+            return result.localHadExtraHistory || localWasNewer
+        }
 
         log = result.log
         syncMeta = result.meta
@@ -339,7 +344,7 @@ final class Store: ObservableObject {
         }
         #endif
 
-        return result.localHadExtraHistory
+        return result.localHadExtraHistory || localWasNewer
     }
 
     private func recordLocalAction(at now: Date, destructiveDayKey: String?) {

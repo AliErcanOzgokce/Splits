@@ -196,24 +196,27 @@ final class PeerSyncEngine: @unchecked Sendable {
     private func startPulseTimer() {
         pulseTimer?.cancel()
         let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now() + 3.0, repeating: 3.0)
+        t.schedule(deadline: .now() + 1.5, repeating: 1.5)
         t.setEventHandler { [weak self] in
-            guard let self = self, !self.discoveredEndpoints.isEmpty else { return }
+            guard let self = self else { return }
             DispatchQueue.main.async {
                 guard let env = self.currentEnvelopeProvider?(),
                       let payload = try? WorkLog.encodeEnvelope(env) else { return }
                 let frame = Self.frame(for: payload)
                 self.queue.async {
+                    // Push on ALL ready sockets (both incoming `in-*` and outgoing `out-*`) so Mac -> iPhone
+                    // works over the full-duplex socket initiated by iPhone even if Mac outbound browse is restricted!
+                    for (k, conn) in self.connections where conn.state == .ready {
+                        conn.send(content: frame, completion: .contentProcessed { err in
+                            if err != nil {
+                                conn.cancel()
+                                self.connections.removeValue(forKey: k)
+                            }
+                        })
+                    }
                     for (name, ep) in self.discoveredEndpoints {
                         let key = "out-\(name)"
-                        if let existing = self.connections[key], existing.state == .ready {
-                            existing.send(content: frame, completion: .contentProcessed { err in
-                                if err != nil {
-                                    existing.cancel()
-                                    self.connections.removeValue(forKey: key)
-                                }
-                            })
-                        } else {
+                        if self.connections[key] == nil {
                             self.openPersistent(to: ep, key: key)
                         }
                     }
