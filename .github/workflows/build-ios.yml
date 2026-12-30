@@ -1,0 +1,49 @@
+name: Build Splits iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run unit tests
+        run: |
+          swiftc -swift-version 5 Sources/WorkLog.swift Tests/main.swift -o /tmp/splits_tests
+          /tmp/splits_tests
+
+      - name: Generate Xcode project
+        run: |
+          which xcodegen || brew install xcodegen
+          xcodegen generate
+
+      - name: Build unsigned iOS app (for Sideloadly / AltStore free Apple ID install)
+        run: |
+          xcodebuild build \
+            -project Splits.xcodeproj \
+            -scheme Splits \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package Splits.ipa
+        run: |
+          mkdir -p build/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/Splits.app build/Payload/
+          cd build
+          zip -qry Splits-iOS.ipa Payload
+
+      - name: Upload Splits-iOS.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Splits-iOS-IPA
+          path: build/Splits-iOS.ipa
+          retention-days: 30
