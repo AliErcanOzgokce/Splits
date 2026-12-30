@@ -3,14 +3,14 @@ options:
   bundleIdPrefix: com.aliercan
   deploymentTarget:
     iOS: "26.0"
-    watchOS: "10.0"
-    macOS: "14.0"
+    watchOS: "26.0"
+    macOS: "26.0"
 
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.3"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "1.4"
+    CURRENT_PROJECT_VERSION: "5"
     GENERATE_INFOPLIST_FILE: NO
 
 targets:
@@ -66,10 +66,33 @@ targets:
       - path: Watch
         excludes:
           - "Info.plist"
+      - path: iOS/Assets.xcassets
+    entitlements:
+      path: Shared/Splits.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.aliercan.splits.watchkitapp
         INFOPLIST_FILE: Watch/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SKIP_INSTALL: YES
+    dependencies:
+      - target: SplitsWatchWidgets
+        embed: true
+
+  SplitsWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: Sources/WorkLog.swift
+      - path: WatchWidgets
+        excludes:
+          - "Info.plist"
+    entitlements:
+      path: Shared/Splits.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aliercan.splits.watchkitapp.widgets
+        INFOPLIST_FILE: WatchWidgets/Info.plist
         SKIP_INSTALL: YES
 
   SplitsMac:
@@ -92,6 +115,7 @@ schemes:
     build:
       targets:
         SplitsWatch: all
+        SplitsWatchWidgets: all
   SplitsMac:
     build:
       targets:

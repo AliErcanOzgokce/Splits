@@ -1,4 +1,4 @@
-name: Build Splits iOS IPA
+name: Build Splits iOS & watchOS
 
 on:
   push:
@@ -27,7 +27,19 @@ jobs:
             xcodegen generate
           fi
 
-      - name: Build unsigned iOS app (for Sideloadly / AltStore free Apple ID install)
+      - name: Build watchOS 26 Liquid Glass App & Complications
+        run: |
+          xcodebuild build \
+            -project Splits.xcodeproj \
+            -scheme SplitsWatch \
+            -configuration Release \
+            -sdk watchos \
+            -derivedDataPath build/DerivedDataWatch \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build iOS 26 Liquid Glass App & Widgets (Sideloadly IPA)
         run: |
           xcodebuild build \
             -project Splits.xcodeproj \
@@ -39,16 +51,21 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Package Splits.ipa
+      - name: Package Splits-iOS.ipa & Full Watch-Embedded IPA
         run: |
           mkdir -p build/Payload
           cp -R build/DerivedData/Build/Products/Release-iphoneos/Splits.app build/Payload/
           cd build
           zip -qry Splits-iOS.ipa Payload
+          mkdir -p Payload/Splits.app/Watch
+          cp -R DerivedDataWatch/Build/Products/Release-watchos/SplitsWatch.app Payload/Splits.app/Watch/
+          zip -qry Splits-iOS-with-Watch.ipa Payload
 
       - name: Upload Splits-iOS.ipa artifact
         uses: actions/upload-artifact@v4
         with:
           name: Splits-iOS-IPA
-          path: build/Splits-iOS.ipa
+          path: |
+            build/Splits-iOS.ipa
+            build/Splits-iOS-with-Watch.ipa
           retention-days: 30
