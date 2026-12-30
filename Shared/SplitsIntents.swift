@@ -15,10 +15,10 @@ private func syncPlatformExtensions() {
     #endif
 }
 
-/// Starts the Splits stopwatch silently (from Lock Screen, Shortcuts, Action Button, or Focus automation).
+/// Starts or resumes the Splits stopwatch silently (from Apple Watch, Lock Screen, Widget, Shortcuts, or Focus).
 struct StartSplitsIntent: LiveActivityIntent {
     static var title: LocalizedStringResource = "Start Splits Stopwatch"
-    static var description = IntentDescription("Starts counting focus time in Splits and shows the Lock Screen Live Activity.")
+    static var description = IntentDescription("Starts counting focus time in Splits and shows the Live Activity on Lock Screen and Apple Watch.")
     static var openAppWhenRun: Bool = false
 
     @MainActor
@@ -30,10 +30,10 @@ struct StartSplitsIntent: LiveActivityIntent {
     }
 }
 
-/// Stops the Splits stopwatch right from Lock Screen, Dynamic Island, or when Work Focus turns off.
+/// Pauses the Splits stopwatch right from Apple Watch, Lock Screen, Dynamic Island, or Widget (keeping controls visible to resume or lap).
 struct StopSplitsIntent: LiveActivityIntent {
     static var title: LocalizedStringResource = "Stop Splits Stopwatch"
-    static var description = IntentDescription("Pauses the Splits stopwatch and saves your session to the activity graph.")
+    static var description = IntentDescription("Pauses the Splits stopwatch while keeping quick resume and lap controls ready.")
     static var openAppWhenRun: Bool = false
 
     @MainActor
@@ -45,10 +45,10 @@ struct StopSplitsIntent: LiveActivityIntent {
     }
 }
 
-/// Splits a new lap right from Lock Screen or Dynamic Island without unlocking iPhone.
+/// Splits a new lap right from Apple Watch, Lock Screen, Dynamic Island, or Widget (works both while running and while paused!).
 struct LapSplitsIntent: LiveActivityIntent {
     static var title: LocalizedStringResource = "Lap Splits Stopwatch"
-    static var description = IntentDescription("Banks the current lap and starts the next lap.")
+    static var description = IntentDescription("Banks the current lap and prepares the next lap.")
     static var openAppWhenRun: Bool = false
 
     @MainActor
@@ -56,6 +56,26 @@ struct LapSplitsIntent: LiveActivityIntent {
         syncPlatformExtensions()
         Store.shared.reloadFromDiskIfChanged()
         Store.shared.lap()
+        return .result()
+    }
+}
+
+/// Explicitly dismisses the paused Live Activity card from Apple Watch Smart Stack or iPhone Lock Screen.
+struct DismissSplitsLiveActivityIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Dismiss Splits Live Activity"
+    static var description = IntentDescription("Closes the paused stopwatch card on Lock Screen and Apple Watch.")
+    static var openAppWhenRun: Bool = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !WIDGET_EXTENSION
+        SplitsIOSBridge.bootstrap()
+        LiveActivityCoordinator.shared.dismissAll()
+        #else
+        for activity in Activity<SplitsActivityAttributes>.activities {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+        #endif
         return .result()
     }
 }

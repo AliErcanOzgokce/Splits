@@ -9,8 +9,12 @@ struct SplitsWatchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            WatchStopwatchView()
-                .environmentObject(watchStore)
+            TabView {
+                WatchStopwatchPage()
+                WatchActivityPage()
+            }
+            .tabViewStyle(.verticalPage)
+            .environmentObject(watchStore)
         }
     }
 }
@@ -158,31 +162,149 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
     }
 }
 
-struct WatchStopwatchView: View {
-    @EnvironmentObject private var store: WatchStore
-
-    private let levels: [Color] = [
+private enum WatchPalette {
+    static let pillBg = Color(red: 0.184, green: 0.184, blue: 0.184)
+    static let startBg = Color(red: 0.055, green: 0.227, blue: 0.125)
+    static let startFg = Color(red: 0.224, green: 0.827, blue: 0.325)
+    static let stopBg = Color(red: 0.255, green: 0.090, blue: 0.100)
+    static let stopFg = Color(red: 1.000, green: 0.380, blue: 0.350)
+    static let levels: [Color] = [
         Color(red: 0.165, green: 0.165, blue: 0.165),
         Color(red: 0.055, green: 0.267, blue: 0.161),
         Color(red: 0.000, green: 0.427, blue: 0.196),
         Color(red: 0.149, green: 0.651, blue: 0.255),
         Color(red: 0.224, green: 0.827, blue: 0.325)
     ]
+}
+
+/// Page 1: Apple Watch Clock-grade Stopwatch with dual Total + Lap display, tactile buttons, and fastest/slowest lap splits.
+struct WatchStopwatchPage: View {
+    @EnvironmentObject private var store: WatchStore
+
+    var body: some View {
+        let now = Date()
+        let rawLaps = (store.log.days[store.todayKey] ?? []).map(\.seconds)
+        let visibleLaps = store.log.visibleLaps(on: store.todayKey, at: now)
+        let marks = extremes(rawLaps)
+
+        ScrollView {
+            VStack(spacing: 8) {
+                TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !store.log.isRunning)) { context in
+                    let sep = Locale.current.decimalSeparator ?? "."
+                    let liveLaps = store.log.laps(on: store.log.key(context.date), at: context.date)
+                    let total = liveLaps.reduce(0, +)
+                    let currentSplit = store.log.isRunning
+                        ? (liveLaps.last ?? 0)
+                        : (store.canLap ? (visibleLaps.last ?? 0) : 0)
+                    let lapNum = store.log.isRunning
+                        ? max(1, liveLaps.count)
+                        : (store.canLap ? max(1, visibleLaps.count) : visibleLaps.count + 1)
+
+                    VStack(spacing: 2) {
+                        Text(WorkLog.clock(total, separator: sep))
+                            .font(.system(size: 34, weight: .light))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.55)
+
+                        HStack(spacing: 5) {
+                            Text("Lap \(lapNum)")
+                                .foregroundStyle(.secondary)
+                            Text(WorkLog.clock(currentSplit, separator: sep))
+                                .foregroundStyle(store.log.isRunning ? WatchPalette.startFg : .secondary)
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                    }
+                }
+                .padding(.top, 2)
+
+                // Wrist Clock-style dual action pills
+                HStack(spacing: 8) {
+                    Button {
+                        store.lap()
+                    } label: {
+                        Text("Lap")
+                            .font(.system(size: 14, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 36)
+                            .background(WatchPalette.pillBg, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!store.canLap)
+                    .opacity(store.canLap ? 1 : 0.4)
+
+                    Button {
+                        store.startStop()
+                    } label: {
+                        Text(store.log.isRunning ? "Stop" : "Start")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(store.log.isRunning ? WatchPalette.stopFg : WatchPalette.startFg)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 36)
+                            .background(store.log.isRunning ? WatchPalette.stopBg : WatchPalette.startBg, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Scrollable completed laps list (shortest green, longest red, just like Apple Watch Stopwatch)
+                if !visibleLaps.isEmpty {
+                    let sep = Locale.current.decimalSeparator ?? "."
+                    VStack(spacing: 4) {
+                        ForEach(Array(visibleLaps.indices.reversed()), id: \.self) { idx in
+                            if !(store.log.isRunning && idx == visibleLaps.count - 1) {
+                                HStack {
+                                    Text("L\(idx + 1)")
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(WorkLog.clock(visibleLaps[idx], separator: sep))
+                                        .foregroundStyle(lapColor(idx, marks))
+                                }
+                                .font(.system(size: 12, weight: .medium))
+                                .monospacedDigit()
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+
+    private func extremes(_ rawLaps: [Double]) -> (shortest: Int, longest: Int)? {
+        let finished = Array(rawLaps.dropLast())
+        guard finished.count >= 2,
+              let low = finished.min(), let high = finished.max(), low < high,
+              let s = finished.firstIndex(of: low),
+              let l = finished.firstIndex(of: high) else { return nil }
+        return (s, l)
+    }
+
+    private func lapColor(_ index: Int, _ marks: (shortest: Int, longest: Int)?) -> Color {
+        guard let marks = marks else { return .primary }
+        if index == marks.shortest { return WatchPalette.startFg }
+        if index == marks.longest { return WatchPalette.stopFg }
+        return .primary
+    }
+}
+
+/// Page 2 (Digital Crown down): 10-Week Wrist GitHub Heatmap + Weekly Streak Badge + Today's Total.
+struct WatchActivityPage: View {
+    @EnvironmentObject private var store: WatchStore
 
     var body: some View {
         let now = Date()
         let streak = store.log.weekStreak(at: now)
+        let todaySecs = store.log.total(on: store.todayKey, at: now)
+        let grid = makeGrid(weeks: 10, now: now)
 
-        VStack(spacing: 10) {
-            HStack(spacing: 6) {
-                HStack(spacing: 3) {
-                    ForEach(0..<7, id: \.self) { dayOffset in
-                        let secs = weekDaySeconds(offset: dayOffset, now: now)
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(levels[WorkLog.level(secs)])
-                            .frame(width: 10, height: 10)
-                    }
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(WorkLog.words(todaySecs))
+                    .font(.system(size: 14, weight: .semibold))
                 Spacer()
                 if streak > 0 {
                     HStack(spacing: 2) {
@@ -190,52 +312,46 @@ struct WatchStopwatchView: View {
                         Text("\(streak)w")
                     }
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(levels[4])
+                    .foregroundStyle(WatchPalette.startFg)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(WatchPalette.levels[1], in: Capsule())
                 }
             }
-            .padding(.horizontal, 4)
 
-            Spacer(minLength: 0)
-
-            TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !store.log.isRunning)) { context in
-                let laps = store.log.laps(on: store.log.key(context.date), at: context.date)
-                let total = laps.reduce(0, +)
-                let currentLap = laps.last ?? 0
-                VStack(spacing: 2) {
-                    Text(WorkLog.clock(total, separator: Locale.current.decimalSeparator ?? "."))
-                        .font(.system(size: 32, weight: .thin))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                    if !laps.isEmpty {
-                        Text("Lap \(laps.count)  ·  \(WorkLog.clock(currentLap, separator: Locale.current.decimalSeparator ?? "."))")
-                            .font(.system(size: 11))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
+            HStack(spacing: 3) {
+                ForEach(0..<10, id: \.self) { w in
+                    VStack(spacing: 3) {
+                        ForEach(0..<7, id: \.self) { d in
+                            if let secs = grid[w][d] {
+                                RoundedRectangle(cornerRadius: 2)
+                                    .fill(WatchPalette.levels[WorkLog.level(secs)])
+                                    .frame(maxWidth: .infinity)
+                                    .aspectRatio(1, contentMode: .fit)
+                            } else {
+                                Color.clear
+                                    .frame(maxWidth: .infinity)
+                                    .aspectRatio(1, contentMode: .fit)
+                            }
+                        }
                     }
                 }
             }
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 8) {
-                Button("Lap") { store.lap() }
-                    .disabled(!store.canLap)
-                    .tint(.gray.opacity(0.35))
-
-                Button(store.log.isRunning ? "Stop" : "Start") { store.startStop() }
-                    .tint(store.log.isRunning ? .red : levels[3])
-            }
-            .font(.system(size: 14, weight: .medium))
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
     }
 
-    private func weekDaySeconds(offset: Int, now: Date) -> Double {
-        let sunday = 1 - store.log.calendar.component(.weekday, from: now)
-        let targetDate = store.log.day(sunday + offset, from: now)
-        if targetDate > store.log.day(0, from: now) { return 0 }
-        return store.log.total(on: store.log.key(targetDate), at: now)
+    private func makeGrid(weeks: Int, now: Date) -> [[Double?]] {
+        let weekday = store.log.calendar.component(.weekday, from: now) - 1
+        let first = -weekday - (weeks - 1) * 7
+        return (0..<weeks).map { w in
+            (0..<7).map { d in
+                let offset = first + w * 7 + d
+                guard offset <= 0 else { return nil }
+                let date = store.log.day(offset, from: now)
+                return store.log.total(on: store.log.key(date), at: now)
+            }
+        }
     }
 }
 #endif
