@@ -45,9 +45,10 @@ private enum WidgetTheme {
 // MARK: - Live Activity (Apple Clock layout unified with Splits emerald green)
 
 private enum ClockLA {
+    static let cardBg = Color(red: 0.071, green: 0.071, blue: 0.078)     // #121214 opaque dark platter
     static let accent = Color(red: 0.224, green: 0.827, blue: 0.325)     // #39D353 Splits green
-    static let accentFill = Color(red: 0.224, green: 0.827, blue: 0.325).opacity(0.26)
-    static let grayFill = Color.white.opacity(0.18)
+    static let accentFill = Color(red: 0.224, green: 0.827, blue: 0.325).opacity(0.28)
+    static let grayFill = Color.white.opacity(0.20)
 }
 
 /// Pause while running, play while paused — styled in Splits emerald green.
@@ -140,7 +141,7 @@ struct SplitsLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SplitsActivityAttributes.self) { context in
             SplitsLiveActivityAdaptiveView(state: context.state)
-                .activityBackgroundTint(Color.black.opacity(0.55))
+                .activityBackgroundTint(ClockLA.cardBg)
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let s = context.state
@@ -186,7 +187,7 @@ private struct SplitsLiveActivityAdaptiveView: View {
     var body: some View {
         switch activityFamily {
         case .small:
-            // Apple Watch Smart Stack: single-row horizontal Clock layout (52pt content height — zero clipping on 40..49mm!)
+            // Apple Watch Smart Stack: opaque dark background so underlying stack cards never bleed through!
             HStack(alignment: .center, spacing: 8) {
                 HStack(spacing: 6) {
                     LAPrimaryButton(isRunning: state.isRunning, size: 36)
@@ -200,6 +201,8 @@ private struct SplitsLiveActivityAdaptiveView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ClockLA.cardBg)
         default:
             // iPhone Lock Screen: two round buttons on the left, big green time on the right.
             HStack(spacing: 12) {
