@@ -42,15 +42,15 @@ private enum WidgetTheme {
     }
 }
 
-// MARK: - Live Activity (matches the native Clock stopwatch Live Activity)
+// MARK: - Live Activity (Apple Clock layout unified with Splits emerald green)
 
 private enum ClockLA {
-    static let orange = Color(red: 1.0, green: 0.584, blue: 0.0)        // #FF9500
-    static let orangeFill = Color(red: 1.0, green: 0.584, blue: 0.0).opacity(0.30)
+    static let accent = Color(red: 0.224, green: 0.827, blue: 0.325)     // #39D353 Splits green
+    static let accentFill = Color(red: 0.224, green: 0.827, blue: 0.325).opacity(0.26)
     static let grayFill = Color.white.opacity(0.18)
 }
 
-/// Pause while running, play while paused. Orange, like Clock.
+/// Pause while running, play while paused — styled in Splits emerald green.
 private struct LAPrimaryButton: View {
     let isRunning: Bool
     let size: CGFloat
@@ -68,9 +68,10 @@ private struct LAPrimaryButton: View {
     private func icon(_ name: String) -> some View {
         Image(systemName: name)
             .font(.system(size: size * 0.36, weight: .semibold))
-            .foregroundStyle(ClockLA.orange)
+            .foregroundStyle(ClockLA.accent)
             .frame(width: size, height: size)
-            .background(ClockLA.orangeFill, in: Circle())
+            .background(ClockLA.accentFill, in: Circle())
+            .contentShape(Circle())
     }
 }
 
@@ -95,10 +96,11 @@ private struct LASecondaryButton: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(ClockLA.grayFill, in: Circle())
+            .contentShape(Circle())
     }
 }
 
-/// The big orange digits. Ticks natively while running, frozen while paused.
+/// The big emerald digits. Ticks natively while running, frozen while paused.
 private struct LATimerText: View {
     let state: SplitsActivityAttributes.ContentState
     let size: CGFloat
@@ -115,10 +117,10 @@ private struct LATimerText: View {
         }
         .font(.system(size: size, weight: weight))
         .monospacedDigit()
-        .foregroundStyle(ClockLA.orange)
+        .foregroundStyle(ClockLA.accent)
         .multilineTextAlignment(alignment)
         .lineLimit(1)
-        .minimumScaleFactor(0.6)
+        .minimumScaleFactor(0.55)
     }
 }
 
@@ -129,7 +131,7 @@ private struct LALabel: View {
     var body: some View {
         Text(state.isRunning ? "Lap \(state.lapNumber)" : "Paused")
             .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(ClockLA.orange)
+            .foregroundStyle(ClockLA.accent)
             .lineLimit(1)
     }
 }
@@ -161,22 +163,22 @@ struct SplitsLiveActivity: Widget {
                 }
             } compactLeading: {
                 Image(systemName: "stopwatch.fill")
-                    .foregroundStyle(ClockLA.orange)
+                    .foregroundStyle(ClockLA.accent)
             } compactTrailing: {
                 LATimerText(state: s, size: 15, weight: .semibold)
                     .frame(maxWidth: 62)
             } minimal: {
                 Image(systemName: "stopwatch.fill")
-                    .foregroundStyle(ClockLA.orange)
+                    .foregroundStyle(ClockLA.accent)
             }
             .widgetURL(URL(string: "splits://stopwatch"))
-            .keylineTint(ClockLA.orange)
+            .keylineTint(ClockLA.accent)
         }
         .supplementalActivityFamilies([.small])
     }
 }
 
-/// Lock Screen (`.medium`) vs. Apple Watch Smart Stack (`.small`).
+/// Lock Screen (`.medium`) vs. Apple Watch Smart Stack (`.small`, 72–82pt tall platter).
 private struct SplitsLiveActivityAdaptiveView: View {
     @Environment(\.activityFamily) private var activityFamily
     let state: SplitsActivityAttributes.ContentState
@@ -184,26 +186,22 @@ private struct SplitsLiveActivityAdaptiveView: View {
     var body: some View {
         switch activityFamily {
         case .small:
-            // Apple Watch Smart Stack
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
-                    Image(systemName: "stopwatch.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(ClockLA.orange)
-                    LALabel(state: state, size: 12)
-                    Spacer(minLength: 0)
+            // Apple Watch Smart Stack: single-row horizontal Clock layout (52pt content height — zero clipping on 40..49mm!)
+            HStack(alignment: .center, spacing: 8) {
+                HStack(spacing: 6) {
+                    LAPrimaryButton(isRunning: state.isRunning, size: 36)
+                    LASecondaryButton(state: state, size: 36)
                 }
-                LATimerText(state: state, size: 30, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) {
-                    LAPrimaryButton(isRunning: state.isRunning, size: 34)
-                    LASecondaryButton(state: state, size: 34)
-                    Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 1) {
+                    LALabel(state: state, size: 11)
+                    LATimerText(state: state, size: 24, weight: .medium, alignment: .trailing)
                 }
             }
-            .padding(10)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
         default:
-            // iPhone Lock Screen: two round buttons on the left, big orange time on the right.
+            // iPhone Lock Screen: two round buttons on the left, big green time on the right.
             HStack(spacing: 12) {
                 LAPrimaryButton(isRunning: state.isRunning, size: 52)
                 LASecondaryButton(state: state, size: 52)

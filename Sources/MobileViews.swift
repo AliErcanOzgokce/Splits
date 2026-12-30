@@ -15,7 +15,7 @@ struct MobileRootView: View {
                 MobileActivityScreen()
             }
         }
-        .tint(ClockStyle.orange)
+        .tint(ClockStyle.green)
         .sheet(isPresented: asksAboutLongStretch) {
             if let stretch = store.question {
                 LongStretchSheet(stretch: stretch, trimEndDate: $trimEndDate) { countAll, chosenEnd in
